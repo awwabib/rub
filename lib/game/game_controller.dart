@@ -15,7 +15,6 @@ class GameController extends ChangeNotifier {
   int roundId = 0;
   List<int> prevScores = [0, 0];
   Phase phase = Phase.playing;
-  Tile? selected;
   String lastInfo = '';
   Timer? _timer;
   bool _disposed = false;
@@ -39,7 +38,6 @@ class GameController extends ChangeNotifier {
     roundId++;
     round = DominoRound.deal(mode, _rng);
     phase = Phase.playing;
-    selected = null;
     lastInfo = 'بدأت الجولة';
     notifyListeners();
     _schedule();
@@ -57,25 +55,20 @@ class GameController extends ChangeNotifier {
   }
 
   // ---- human actions ----
+  /// Sides on which the human may legally play [t] right now.
+  Set<Side> legalSidesFor(Tile t) => humanTurn
+      ? round.legalMoves(0).where((m) => m.tile == t).map((m) => m.side).toSet()
+      : <Side>{};
+
+  /// Tap is only used to open the round with 6-6 (single possible move).
   void onTapTile(Tile t) {
-    if (!humanTurn) return;
-    final moves = round.legalMoves(0).where((m) => m.tile == t).toList();
-    if (moves.isEmpty) return;
-    if (moves.length == 1) {
-      _play(0, moves.first);
-      return;
-    }
-    if (round.leftEnd == round.rightEnd) {
-      _play(0, moves.firstWhere((m) => m.side == Side.right));
-      return;
-    }
-    selected = selected == t ? null : t;
-    notifyListeners();
+    if (!humanTurn || round.board.isNotEmpty) return;
+    if (legalSidesFor(t).isNotEmpty) _play(0, Move(t, Side.left));
   }
 
-  void chooseSide(Side side) {
-    final t = selected;
-    if (t == null || !humanTurn) return;
+  /// Called when a tile is dropped on the board.
+  void playTile(Tile t, Side side) {
+    if (!humanTurn || !legalSidesFor(t).contains(side)) return;
     _play(0, Move(t, side));
   }
 
@@ -102,7 +95,6 @@ class GameController extends ChangeNotifier {
   }
 
   void _afterAction() {
-    selected = null;
     if (round.isOver) {
       prevScores = List.of(match.scores);
       match.applyRound(roundId, round.result!);

@@ -46,29 +46,46 @@ class _GameScreenState extends State<GameScreen> {
     );
   }
 
+  // ------------------------------------------------------------------
+  // drag state
+  final GlobalKey _boardKey = GlobalKey();
+  Tile? _drag;
+  Side? _hover;
+  double _handS = 46;
+
+  Side? _sideAt(Offset feedbackOrigin) {
+    final box = _boardKey.currentContext?.findRenderObject() as RenderBox?;
+    if (box == null) return null;
+    final local = box.globalToLocal(Offset(feedbackOrigin.dx + _handS / 2, feedbackOrigin.dy));
+    return local.dx < box.size.width / 2 ? Side.left : Side.right;
+  }
+
+  Side? _resolvedSide() {
+    final t = _drag;
+    if (t == null || _hover == null) return null;
+    final sides = c.legalSidesFor(t);
+    if (sides.isEmpty) return null;
+    if (sides.length == 1) return sides.first;
+    return sides.contains(_hover) ? _hover : null;
+  }
+
   Widget _main() {
     final team = widget.mode == GameMode.team;
     return Column(
       children: [
         _topBar(),
-        if (team) _chip(2) else _chip(1),
-        Expanded(
-          child: team
-              ? Row(
-                  children: [
-                    const SizedBox(width: 6),
-                    _chip(1),
-                    Expanded(child: _board()),
-                    _chip(3),
-                    const SizedBox(width: 6),
-                  ],
-                )
-              : _board(),
-        ),
-        _info(),
+        if (team)
+          Row(children: [
+            Expanded(child: _chip(1)),
+            Expanded(child: _chip(2)),
+            Expanded(child: _chip(3)),
+          ])
+        else
+          _chip(1),
+        Expanded(child: _boardArea()),
         _actions(),
         _hand(),
-        const SizedBox(height: 6),
+        const SizedBox(height: 4),
       ],
     );
   }
@@ -77,18 +94,19 @@ class _GameScreenState extends State<GameScreen> {
     Widget score(int s) => Expanded(
           child: Container(
             margin: const EdgeInsets.symmetric(horizontal: 3),
-            padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 6),
+            padding: const EdgeInsets.symmetric(vertical: 3, horizontal: 6),
             decoration: BoxDecoration(
               color: Pal.menu,
               borderRadius: BorderRadius.circular(10),
             ),
-            child: Column(
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
                 Text(c.sideName(s),
                     style: const TextStyle(color: Pal.muted, fontSize: 13)),
-                Text('${c.match.scores[s]} / 101',
+                Text('${c.match.scores[s]}/101',
                     style: const TextStyle(
-                        color: Pal.ivory, fontSize: 18, fontWeight: FontWeight.bold)),
+                        color: Pal.ivory, fontSize: 17, fontWeight: FontWeight.bold)),
                 Text('باقي ${c.match.remaining(s)}',
                     style: const TextStyle(color: Pal.gold, fontSize: 12)),
               ],
@@ -97,21 +115,15 @@ class _GameScreenState extends State<GameScreen> {
         );
     return Container(
       color: const Color(0xFF0A2A20),
-      padding: const EdgeInsets.fromLTRB(4, 6, 4, 6),
+      padding: const EdgeInsets.fromLTRB(2, 2, 2, 2),
       child: Row(
         children: [
           IconButton(
+            visualDensity: VisualDensity.compact,
             icon: const Icon(Icons.close, color: Pal.muted),
             onPressed: () => Navigator.of(context).pop(),
           ),
           score(0),
-          const Padding(
-            padding: EdgeInsets.symmetric(horizontal: 4),
-            child: Text('DOMINO\n101',
-                textAlign: TextAlign.center,
-                style: TextStyle(
-                    color: Pal.gold, fontSize: 13, fontWeight: FontWeight.bold)),
-          ),
           score(1),
         ],
       ),
@@ -121,104 +133,249 @@ class _GameScreenState extends State<GameScreen> {
   Widget _chip(int p) {
     final active = c.phase == Phase.playing && c.round.currentPlayer == p;
     return Padding(
-      padding: const EdgeInsets.all(4),
+      padding: const EdgeInsets.fromLTRB(4, 3, 4, 0),
       child: Container(
-        width: 84,
-        padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 4),
+        padding: const EdgeInsets.symmetric(vertical: 3, horizontal: 6),
         decoration: BoxDecoration(
           color: Pal.menu,
-          borderRadius: BorderRadius.circular(12),
+          borderRadius: BorderRadius.circular(10),
           border: Border.all(color: active ? Pal.gold : Colors.transparent, width: 2),
         ),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
+        child: Row(
+          mainAxisAlignment: MainAxisAlignment.center,
           children: [
             const CircleAvatar(
-              radius: 15,
+              radius: 11,
               backgroundColor: Pal.goldSoft,
-              child: Icon(Icons.person, size: 20, color: Pal.ivory),
+              child: Icon(Icons.person, size: 15, color: Pal.ivory),
             ),
-            const SizedBox(height: 3),
-            Text(c.pName(p),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(
-                    color: Pal.ivory, fontSize: 14, fontWeight: FontWeight.bold)),
-            Text('الأحجار: ${c.round.hands[p].length}',
-                style: const TextStyle(color: Pal.muted, fontSize: 12)),
+            const SizedBox(width: 5),
+            Flexible(
+              child: Text('${c.pName(p)} • ${c.round.hands[p].length}',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                      color: Pal.ivory, fontSize: 14, fontWeight: FontWeight.bold)),
+            ),
           ],
         ),
       ),
     );
   }
 
-  Widget _board() {
-    return LayoutBuilder(builder: (ctx, cons) {
-      final tiles = c.round.board;
-      if (tiles.isEmpty) {
-        return const Center(
-          child: Text('الجولة تبدأ بالحجر 6-6',
-              style: TextStyle(color: Pal.muted, fontSize: 18)),
-        );
+  // ---------------------------- board -------------------------------
+  Widget _boardArea() {
+    return Container(
+      key: _boardKey,
+      margin: const EdgeInsets.fromLTRB(3, 4, 3, 2),
+      decoration: BoxDecoration(
+        color: const Color(0x22000000),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: Pal.gold, width: 1),
+      ),
+      child: DragTarget<Tile>(
+        onWillAcceptWithDetails: (d) => c.legalSidesFor(d.data).isNotEmpty,
+        onMove: (d) {
+          final sd = _sideAt(d.offset);
+          if (sd != _hover) setState(() => _hover = sd);
+        },
+        onLeave: (_) {
+          if (_hover != null) setState(() => _hover = null);
+        },
+        onAcceptWithDetails: (d) {
+          final sides = c.legalSidesFor(d.data);
+          Side? side;
+          if (sides.length == 1) {
+            side = sides.first;
+          } else {
+            side = _sideAt(d.offset);
+          }
+          setState(() => _hover = null);
+          if (side != null && sides.contains(side)) c.playTile(d.data, side);
+        },
+        builder: (ctx, cand, rej) => LayoutBuilder(builder: (ctx, cons) => _boardContent(cons)),
+      ),
+    );
+  }
+
+  Widget _boardContent(BoxConstraints cons) {
+    final W = cons.maxWidth, H = cons.maxHeight;
+    final board = c.round.board;
+    _Layout lay = _computeLayout(board, 18, W);
+    for (final cand in [50.0, 44.0, 38.0, 33.0, 29.0, 25.0, 22.0, 20.0, 18.0]) {
+      final l = _computeLayout(board, cand, W);
+      if ((l.maxRow - l.minRow + 1) * (2 * cand + 6) <= H - 8) {
+        lay = l;
+        break;
       }
-      var units = 0.0;
-      for (final t in tiles) {
-        units += t.tile.isDouble ? 1 : 2;
-      }
-      var s = 22.0;
-      for (final cand in [44.0, 38.0, 32.0, 27.0, 22.0]) {
-        final rows = (units * cand / (cons.maxWidth - 16) * 1.15).ceil();
-        if (rows * (2 * cand + 6) <= cons.maxHeight) {
-          s = cand;
-          break;
+    }
+    final s = lay.s;
+    final rowH = 2 * s + 6;
+    final yc = H / 2 - (lay.minRow + lay.maxRow) / 2 * rowH;
+
+    final drag = _drag;
+    final dragSides = drag == null ? <Side>{} : c.legalSidesFor(drag);
+    final resolved = _resolvedSide();
+    final myTurn = c.humanTurn;
+
+    final children = <Widget>[];
+    for (final it in lay.items) {
+      final top = yc + it.row * rowH - it.h / 2;
+      final pt = it.pt;
+      final Widget view = pt.tile.isDouble
+          ? TileView(first: pt.tile.a, second: pt.tile.a, s: s, vertical: true)
+          : TileView(
+              first: it.flip ? pt.rightPip : pt.leftPip,
+              second: it.flip ? pt.leftPip : pt.rightPip,
+              s: s);
+      children.add(Positioned(
+        left: it.left,
+        top: top,
+        child: TweenAnimationBuilder<double>(
+          key: ValueKey(pt.tile.toString()),
+          tween: Tween(begin: 0.6, end: 1.0),
+          duration: const Duration(milliseconds: 260),
+          curve: Curves.easeOutBack,
+          builder: (ctx, v, child) => Transform.scale(scale: v, child: child),
+          child: view,
+        ),
+      ));
+    }
+
+    for (final g in lay.ghosts) {
+      final lit = myTurn && (drag == null ? false : dragSides.contains(g.side));
+      final active = resolved == g.side && drag != null;
+      final w = g.vertical ? s : 2 * s;
+      final h = g.vertical ? 2 * s : s;
+      final top = yc + g.row * rowH - h / 2;
+      Widget? preview;
+      if (active && drag != null) {
+        if (drag.isDouble) {
+          preview = TileView(first: drag.a, second: drag.a, s: s, vertical: true);
+        } else {
+          final v = g.endValue;
+          final o = drag.other(v);
+          preview = TileView(
+              first: g.dir > 0 ? v : o, second: g.dir > 0 ? o : v, s: s);
         }
       }
-      return Container(
-        margin: const EdgeInsets.all(6),
-        decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(14),
-          border: Border.all(color: Pal.gold, width: 1),
-        ),
-        child: Center(
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.all(8),
-            child: Wrap(
-              alignment: WrapAlignment.center,
-              crossAxisAlignment: WrapCrossAlignment.center,
-              spacing: 2,
-              runSpacing: 4,
-              children: [for (final pt in tiles) _placed(pt, s)],
-            ),
+      children.add(Positioned(
+        left: g.left,
+        top: top,
+        child: SizedBox(
+          width: w,
+          height: h,
+          child: Stack(
+            clipBehavior: Clip.none,
+            alignment: Alignment.center,
+            children: [
+              Container(
+                width: w,
+                height: h,
+                decoration: BoxDecoration(
+                  color: active
+                      ? Pal.goldSoft
+                      : (lit ? const Color(0x22C9A961) : Colors.transparent),
+                  borderRadius: BorderRadius.circular(s * 0.18),
+                  border: Border.all(
+                    color: (lit || active)
+                        ? Pal.gold
+                        : (myTurn ? const Color(0xAAC9A961) : const Color(0x44C9A961)),
+                    width: active ? 3 : 2,
+                  ),
+                ),
+                child: Center(
+                  child: preview != null || g.endValue < 0
+                      ? null
+                      : Text('${g.endValue}',
+                          style: TextStyle(
+                              color: Pal.gold,
+                              fontSize: s * 0.7,
+                              fontWeight: FontWeight.bold)),
+                ),
+              ),
+              if (preview != null) preview,
+            ],
           ),
         ),
-      );
-    });
+      ));
+    }
+    return Stack(clipBehavior: Clip.none, children: children);
   }
 
-  Widget _placed(PlacedTile pt, double s) {
-    final view = pt.tile.isDouble
-        ? TileView(first: pt.tile.a, second: pt.tile.a, s: s, vertical: true)
-        : TileView(first: pt.leftPip, second: pt.rightPip, s: s);
-    return TweenAnimationBuilder<double>(
-      key: ValueKey(pt.tile.toString()),
-      tween: Tween(begin: 0.6, end: 1.0),
-      duration: const Duration(milliseconds: 280),
-      curve: Curves.easeOutBack,
-      builder: (ctx, v, child) => Transform.scale(scale: v, child: child),
-      child: view,
-    );
+  _Layout _computeLayout(List<PlacedTile> board, double s, double W) {
+    const m = 6.0, gap = 2.0;
+    final cx = W / 2;
+    final items = <_Item>[];
+    final ghosts = <_Ghost>[];
+    var minRow = 0, maxRow = 0;
+    void bump(int r) {
+      if (r < minRow) minRow = r;
+      if (r > maxRow) maxRow = r;
+    }
+
+    if (board.isEmpty) {
+      ghosts.add(_Ghost(cx - s / 2, 0, 1, Side.left, -1, true));
+      return _Layout(s, items, ghosts, 0, 0);
+    }
+    final ci = board.indexWhere((p) => p.tile == Tile.sixSix);
+    items.add(_Item(board[ci], cx - s / 2, 0, s, 2 * s, false));
+
+    double place(_Cur cur, double w, int rowStep) {
+      if (cur.dir > 0) {
+        if (cur.x + w > W - m) {
+          cur.row += rowStep;
+          cur.dir = -1;
+          cur.x = W - m;
+        }
+      } else {
+        if (cur.x - w < m) {
+          cur.row += rowStep;
+          cur.dir = 1;
+          cur.x = m;
+        }
+      }
+      double left;
+      if (cur.dir > 0) {
+        left = cur.x;
+        cur.x += w + gap;
+      } else {
+        left = cur.x - w;
+        cur.x = left - gap;
+      }
+      return left;
+    }
+
+    final rcur = _Cur(cx + s / 2 + gap, 0, 1);
+    for (var i = ci + 1; i < board.length; i++) {
+      final t = board[i];
+      final w = t.tile.isDouble ? s : 2 * s;
+      final tl = place(rcur, w, 1);
+      bump(rcur.row);
+      items.add(_Item(t, tl, rcur.row, w, t.tile.isDouble ? 2 * s : s,
+          rcur.dir < 0));
+    }
+    final lcur = _Cur(cx - s / 2 - gap, 0, -1);
+    for (var i = ci - 1; i >= 0; i--) {
+      final t = board[i];
+      final w = t.tile.isDouble ? s : 2 * s;
+      final lf = place(lcur, w, -1);
+      bump(lcur.row);
+      items.add(_Item(t, lf, lcur.row, w, t.tile.isDouble ? 2 * s : s,
+          lcur.dir > 0));
+    }
+    final rg = _Cur(rcur.x, rcur.row, rcur.dir);
+    final rl = place(rg, 2 * s, 1);
+    bump(rg.row);
+    ghosts.add(_Ghost(rl, rg.row, rg.dir, Side.right, board.last.rightPip, false));
+    final lg = _Cur(lcur.x, lcur.row, lcur.dir);
+    final ll = place(lg, 2 * s, -1);
+    bump(lg.row);
+    ghosts.add(_Ghost(ll, lg.row, lg.dir, Side.left, board.first.leftPip, false));
+    return _Layout(s, items, ghosts, minRow, maxRow);
   }
 
-  Widget _info() {
-    final r = c.round;
-    final ends = r.board.isEmpty ? '' : 'الطرفان: ${r.leftEnd} | ${r.rightEnd}   •   ';
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 2),
-      child: Text('$ends${c.lastInfo}',
-          style: const TextStyle(color: Pal.muted, fontSize: 13)),
-    );
-  }
-
+  // ----------------------------- actions ----------------------------
   Widget _gold(String label, VoidCallback onTap) => Padding(
         padding: const EdgeInsets.symmetric(horizontal: 6),
         child: ElevatedButton(
@@ -226,7 +383,7 @@ class _GameScreenState extends State<GameScreen> {
           style: ElevatedButton.styleFrom(
             backgroundColor: Pal.gold,
             foregroundColor: const Color(0xFF1A1A1A),
-            minimumSize: const Size(130, 46),
+            minimumSize: const Size(130, 42),
           ),
           child: Text(label,
               style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
@@ -234,81 +391,97 @@ class _GameScreenState extends State<GameScreen> {
       );
 
   Widget _status(String t) => SizedBox(
-        height: 52,
+        height: 46,
         child: Center(
           child: Text(t,
               style: const TextStyle(
-                  color: Pal.ivory, fontSize: 17, fontWeight: FontWeight.w600)),
+                  color: Pal.ivory, fontSize: 16, fontWeight: FontWeight.w600)),
         ),
       );
 
   Widget _actions() {
-    if (c.phase != Phase.playing) return const SizedBox(height: 52);
+    if (c.phase != Phase.playing) return const SizedBox(height: 46);
     final r = c.round;
     final cur = r.currentPlayer;
-    if (cur != 0) return _status('دور ${c.pName(cur)}…');
-    if (r.board.isEmpty) return _status('دورك: العب الحجر 6-6');
+    if (cur != 0) return _status('دور ${c.pName(cur)}…  ${c.lastInfo}');
+    if (r.board.isEmpty) return _status('دورك: اسحب الحجر 6-6 إلى الطاولة');
     if (r.canDraw(0)) {
       return SizedBox(
-        height: 52,
-        child: Center(
-          child: _gold('اسحب حجراً (${r.stock.length})', c.humanDraw),
-        ),
+        height: 46,
+        child: Center(child: _gold('اسحب حجراً (${r.stock.length})', c.humanDraw)),
       );
     }
     if (r.canPass(0)) {
       return SizedBox(
-        height: 52,
+        height: 46,
         child: Center(child: _gold('تمرير الدور', c.humanPass)),
       );
     }
-    if (c.selected != null) {
-      return SizedBox(
-        height: 52,
-        child: Row(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            _gold('الطرف الأيسر (${r.leftEnd})', () => c.chooseSide(Side.left)),
-            _gold('الطرف الأيمن (${r.rightEnd})', () => c.chooseSide(Side.right)),
-          ],
-        ),
-      );
-    }
-    return _status('دورك: اختر حجراً');
+    return _status('دورك: اسحب حجراً إلى أحد الطرفين');
   }
 
+  // ------------------------------ hand ------------------------------
   Widget _hand() {
     final hand = List<Tile>.of(c.round.hands[0])
       ..sort((x, y) => x.a != y.a ? x.a.compareTo(y.a) : x.b.compareTo(y.b));
-    final legal = c.humanTurn
-        ? c.round.legalMoves(0).map((m) => m.tile).toSet()
-        : <Tile>{};
-    return SizedBox(
-      height: 124,
-      child: Center(
-        child: ListView(
-          shrinkWrap: true,
-          scrollDirection: Axis.horizontal,
-          padding: const EdgeInsets.symmetric(horizontal: 12),
-          children: [
-            for (final t in hand)
-              AnimatedPadding(
-                duration: const Duration(milliseconds: 150),
-                padding: EdgeInsets.only(right: 8, top: c.selected == t ? 0 : 16),
-                child: GestureDetector(
-                  onTap: () => c.onTapTile(t),
-                  child: TileView(
-                    first: t.a,
-                    second: t.b,
-                    s: 46,
-                    vertical: true,
-                    highlight: legal.contains(t),
-                    dim: c.humanTurn && !legal.contains(t),
-                  ),
-                ),
-              ),
-          ],
+    final W = MediaQuery.of(context).size.width;
+    final n = hand.length < 7 ? 7 : hand.length;
+    const gap = 4.0;
+    var s = ((W - 12 - (n - 1) * gap) / n).floorToDouble();
+    if (s > 60) s = 60;
+    if (s < 28) s = 28;
+    _handS = s;
+    final scroll = (hand.length * (s + gap) + 12) > W;
+    final canPlay = c.humanTurn;
+
+    Widget tileWidget(Tile t) {
+      final sides = c.legalSidesFor(t);
+      final legal = sides.isNotEmpty;
+      final view = TileView(
+        first: t.a,
+        second: t.b,
+        s: s,
+        vertical: true,
+        highlight: legal,
+        dim: canPlay && !legal,
+      );
+      return Padding(
+        padding: const EdgeInsets.symmetric(horizontal: gap / 2),
+        child: GestureDetector(
+          onTap: () => c.onTapTile(t),
+          child: Draggable<Tile>(
+            data: t,
+            maxSimultaneousDrags: legal ? 1 : 0,
+            dragAnchorStrategy: (d, ctx, pos) => Offset(s / 2, 2 * s + 14),
+            onDragStarted: () => setState(() => _drag = t),
+            onDragEnd: (_) => setState(() {
+              _drag = null;
+              _hover = null;
+            }),
+            feedback: Material(
+              color: Colors.transparent,
+              child: TileView(first: t.a, second: t.b, s: s, vertical: true, highlight: true),
+            ),
+            childWhenDragging: Opacity(opacity: 0.25, child: view),
+            child: view,
+          ),
         ),
+      );
+    }
+
+    final row = Row(
+      mainAxisAlignment: MainAxisAlignment.center,
+      children: [for (final t in hand) tileWidget(t)],
+    );
+    return SizedBox(
+      height: 2 * s + 12,
+      child: Center(
+        child: scroll
+            ? SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: ConstrainedBox(
+                    constraints: BoxConstraints(minWidth: W), child: row))
+            : row,
       ),
     );
   }
@@ -400,4 +573,39 @@ class _GameScreenState extends State<GameScreen> {
       ),
     );
   }
+}
+
+
+class _Cur {
+  double x;
+  int row;
+  int dir;
+  _Cur(this.x, this.row, this.dir);
+}
+
+class _Item {
+  final PlacedTile pt;
+  final double left;
+  final int row;
+  final double w, h;
+  final bool flip;
+  _Item(this.pt, this.left, this.row, this.w, this.h, this.flip);
+}
+
+class _Ghost {
+  final double left;
+  final int row;
+  final int dir;
+  final Side side;
+  final int endValue;
+  final bool vertical;
+  _Ghost(this.left, this.row, this.dir, this.side, this.endValue, this.vertical);
+}
+
+class _Layout {
+  final double s;
+  final List<_Item> items;
+  final List<_Ghost> ghosts;
+  final int minRow, maxRow;
+  _Layout(this.s, this.items, this.ghosts, this.minRow, this.maxRow);
 }
